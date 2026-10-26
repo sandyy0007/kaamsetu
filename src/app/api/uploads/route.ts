@@ -1,5 +1,6 @@
 import { env } from "@/server/env";
 import { userFromRequest } from "@/server/auth";
+import { ensureDbLoaded } from "@/server/db";
 import { ApiException, badRequest, forbidden, unauthorized } from "@/server/errors";
 import { storeUpload } from "@/server/storage";
 
@@ -28,6 +29,7 @@ export async function POST(req: Request) {
     : {};
 
   try {
+    await ensureDbLoaded();
     const user = userFromRequest(req);
     if (!user) throw unauthorized();
     if (origin && host) {

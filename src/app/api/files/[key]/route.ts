@@ -1,6 +1,6 @@
 import { userFromRequest } from "@/server/auth";
 import { getStorage, mimeForKey } from "@/server/storage";
-import { db } from "@/server/db";
+import { db, ensureDbLoaded } from "@/server/db";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,21 +33,31 @@ async function handleMediaRequest(req: Request, { key }: { key: string }, isHead
     return new Response("Invalid file identifier", { status: 400, headers: CORS_HEADERS });
   }
 
-  // 2. Private document security:
-  // If this is a private verification document, enforce strict authentication & ownership
-  const isPrivateDoc = key.startsWith("doc_") || key.startsWith("private_");
+  // 2. Private document and chat attachment security:
+  // If this is a private verification document or private chat attachment, enforce strict authentication & participant ownership
+  const isPrivateDoc = key.startsWith("doc_") || key.startsWith("private_") || key.startsWith("chat_");
   if (isPrivateDoc) {
+    await ensureDbLoaded();
     const user = userFromRequest(req);
     if (!user) {
       return new Response("Unauthorized", { status: 401, headers: CORS_HEADERS });
     }
-    // Only admins or the user who uploaded the document can view private verification files
+    // Authorized parties:
+    // 1. Administrators
+    // 2. The user who uploaded the document (prefix doc_{userId}_)
+    // 3. User whose verification request includes this file
+    // 4. Conversation participants if this attachment belongs to a conversation they are in
     const isAdmin = user.role === "ADMIN";
     const ownsDoc =
       isAdmin ||
       key.startsWith(`doc_${user.id}_`) ||
       db().verificationRequests.some(
         (v) => v.userId === user.id && v.documentLabels.some((l) => l.includes(key))
+      ) ||
+      db().messages.some(
+        (m) =>
+          m.attachments.some((a) => a.url.includes(key)) &&
+          db().conversations.find((c) => c.id === m.conversationId)?.participantIds.includes(user.id)
       );
     if (!isAdmin && !ownsDoc) {
       return new Response("Forbidden", { status: 403, headers: CORS_HEADERS });

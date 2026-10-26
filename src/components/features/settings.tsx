@@ -1,6 +1,6 @@
 "use client";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Check, LogOut, ShieldCheck, UserX } from "lucide-react";
+import { Check, LogOut, ShieldCheck, UserCheck, Volume2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -10,7 +10,6 @@ import { z } from "zod";
 import { useI18n } from "@/components/providers/i18n";
 import { useTheme, type Mode, type Preset } from "@/components/providers/theme";
 import { useToast } from "@/components/providers/toast";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select, Switch, Textarea } from "@/components/ui/form";
@@ -428,14 +427,95 @@ function Verification() {
   );
 }
 
-function Blocks() {
+function BlockedAccounts() {
   const q = useGet<{ kind: "BLOCK" | "MUTE"; user: UserSummary }[]>("/me/blocks", { staleTime: 0 });
   const toast = useToast();
-  const un = useSend<string, unknown>("DELETE", (id) => `/me/blocks/${id}`, { invalidate: ["/me/blocks", "/feed", "/conversations"], onSuccess: () => toast({ title: "Removed" }) });
+  const unblock = useSend<string, unknown>("POST", (id) => `/me/unblock/${id}`, {
+    invalidate: ["/me/blocks", "/feed", "/conversations"],
+    onSuccess: () => toast({ title: "Account unblocked", description: "They can now view your profile and contact you." }),
+  });
+
+  const blockedList = q.data?.filter((b) => b.kind === "BLOCK") ?? [];
+
   return (
-    <Section id="blocked" title="Blocked and muted" description="Blocked people can't message you or see your posts. Muted people just disappear from your feed.">
-      {q.isLoading ? <ListSkeleton count={1} /> : !q.data?.length ? <p className="text-sm text-muted-foreground">You haven&apos;t blocked or muted anyone.</p> : (
-        <ul className="divide-y">{q.data.map((b) => <li key={b.user.id} className="flex items-center justify-between gap-3 py-2.5"><span className="flex items-center gap-2.5"><UserAvatar user={b.user} size="sm" /><span className="font-semibold">{b.user.name}</span><Badge tone="neutral">{b.kind === "BLOCK" ? "Blocked" : "Muted"}</Badge></span><Button size="sm" variant="outline" onClick={() => un.mutate(b.user.id)}><UserX className="h-4 w-4" /> Undo</Button></li>)}</ul>
+    <Section
+      id="blocked"
+      title="Blocked Accounts"
+      description="Blocked users cannot view your profile, send you messages, or interact with your posts. Unblocking restores standard access."
+    >
+      {q.isLoading ? (
+        <ListSkeleton count={1} />
+      ) : blockedList.length === 0 ? (
+        <p className="text-sm text-muted-foreground">You haven&apos;t blocked any accounts.</p>
+      ) : (
+        <ul className="divide-y" aria-label="Blocked accounts list">
+          {blockedList.map((b) => (
+            <li key={b.user.id} className="flex items-center justify-between gap-3 py-3">
+              <span className="flex items-center gap-2.5 min-w-0">
+                <UserAvatar user={b.user} size="sm" />
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold">{b.user.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">@{b.user.handle}</span>
+                </span>
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                loading={unblock.isPending}
+                onClick={() => unblock.mutate(b.user.id)}
+              >
+                <UserCheck className="h-4 w-4" /> Unblock
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function MutedAccounts() {
+  const q = useGet<{ kind: "BLOCK" | "MUTE"; user: UserSummary }[]>("/me/blocks", { staleTime: 0 });
+  const toast = useToast();
+  const unmute = useSend<string, unknown>("POST", (id) => `/me/unmute/${id}`, {
+    invalidate: ["/me/blocks", "/feed"],
+    onSuccess: () => toast({ title: "Account unmuted", description: "Their posts and reels will appear in your feed again." }),
+  });
+
+  const mutedList = q.data?.filter((b) => b.kind === "MUTE") ?? [];
+
+  return (
+    <Section
+      id="muted"
+      title="Muted Accounts"
+      description="Posts and reels from muted accounts are hidden from your feed. They are not notified that you muted them. Unmuting restores their content to your feed."
+    >
+      {q.isLoading ? (
+        <ListSkeleton count={1} />
+      ) : mutedList.length === 0 ? (
+        <p className="text-sm text-muted-foreground">You haven&apos;t muted any accounts.</p>
+      ) : (
+        <ul className="divide-y" aria-label="Muted accounts list">
+          {mutedList.map((b) => (
+            <li key={b.user.id} className="flex items-center justify-between gap-3 py-3">
+              <span className="flex items-center gap-2.5 min-w-0">
+                <UserAvatar user={b.user} size="sm" />
+                <span className="min-w-0">
+                  <span className="block truncate font-semibold">{b.user.name}</span>
+                  <span className="block truncate text-xs text-muted-foreground">@{b.user.handle}</span>
+                </span>
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                loading={unmute.isPending}
+                onClick={() => unmute.mutate(b.user.id)}
+              >
+                <Volume2 className="h-4 w-4" /> Unmute
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
     </Section>
   );
@@ -453,7 +533,17 @@ function SignOut() {
   );
 }
 
-const NAV = [["appearance", "Appearance"], ["account", "Account"], ["privacy", "Privacy"], ["notifications", "Notifications"], ["personalization", "Personalisation"], ["verification", "Verification"], ["blocked", "Blocked"], ["session", "Session"]] as const;
+const NAV = [
+  ["appearance", "Appearance"],
+  ["account", "Account"],
+  ["privacy", "Privacy"],
+  ["notifications", "Notifications"],
+  ["personalization", "Personalisation"],
+  ["verification", "Verification"],
+  ["blocked", "Blocked"],
+  ["muted", "Muted"],
+  ["session", "Session"],
+] as const;
 
 export function SettingsView() {
   const { data: me, isLoading } = useMe();
@@ -472,7 +562,8 @@ export function SettingsView() {
         <Notifications />
         <Personalization />
         <Verification />
-        <Blocks />
+        <BlockedAccounts />
+        <MutedAccounts />
         <SignOut />
         <p className="text-center text-xs text-muted-foreground"><Link href="/health" className="underline">Health &amp; safety</Link> · KaamSetu never asks for your OTP, Aadhaar or bank PIN.</p>
       </div>

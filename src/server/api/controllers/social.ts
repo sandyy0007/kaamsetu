@@ -5,7 +5,7 @@ import { STAGE_KEYS } from "@/types/domain";
 import { STAGE_LABEL } from "@/lib/constants";
 import { extractHashtags } from "@/lib/utils";
 import { newId } from "../../crypto";
-import { persist } from "../../db";
+import { persist, flushPersistence } from "../../db";
 import { badRequest, forbidden, notFound } from "../../errors";
 import {
   commentDTO,
@@ -82,6 +82,7 @@ route("POST", "/posts", async (c) => {
   };
   c.d.posts.push(post);
   persist();
+  await flushPersistence().catch((err) => console.error("[social:post] Flush failed:", err));
   return postDTO(view(c), post);
 });
 
@@ -137,6 +138,7 @@ route("POST", "/reels", async (c) => {
   };
   c.d.reels.push(reel);
   persist();
+  await flushPersistence().catch((err) => console.error("[social:reel] Flush failed:", err));
   return reelDTO(view(c), reel);
 });
 

@@ -41,7 +41,7 @@ services:
       - key: NEXT_PUBLIC_APP_URL
         sync: false
 
-      # Storage Provider: "local" (ephemeral disk) or "s3" (recommended for user uploads)
+      # Storage Provider: "local" (ephemeral disk on Render free tier) or "s3" (Cloudflare R2 / AWS S3 for persistent media)
       - key: STORAGE_PROVIDER
         value: local
 

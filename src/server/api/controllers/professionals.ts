@@ -17,7 +17,7 @@ import {
   workPortfolioSchema,
 } from "@/lib/schemas";
 import { newId } from "../../crypto";
-import { persist } from "../../db";
+import { persist, flushPersistence } from "../../db";
 import { badRequest, conflict, forbidden, notFound } from "../../errors";
 import { ensureProfessionalProfile, findProfession, resolveCustomProfession, syncProfessionalToExpert, syncProfessionalToFarmer } from "../../migrate";
 import { followerCount, isFollowing, summaryById, userSummary, type View } from "../../mappers";
@@ -258,6 +258,7 @@ route("PATCH", "/professionals/me", async (c) => {
   if (u.role === "FARMER") syncProfessionalToFarmer(d, u.id);
   if (u.role === "EXPERT") syncProfessionalToExpert(d, u.id);
   persist();
+  await flushPersistence().catch((err) => console.error("[professionals:update] Flush failed:", err));
   return professionalProfileDTO(view(c), u.id);
 });
 

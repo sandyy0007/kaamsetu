@@ -4,7 +4,7 @@ import type { Me } from "@/types/dto";
 import { identitySchema, loginEmailSchema, loginPhoneSchema, notificationPrefsSchema, otpVerifySchema, privacySchema, professionalPrivacySchema, registerSchema, blockSchema, passwordResetRequestSchema, passwordResetConfirmSchema, changePasswordSchema } from "@/lib/schemas";
 import { clearSessionCookie, consumeOtp, createOtpChallenge, findUserByIdentifier, loginWithPassword, normalizePhone, registrationPayload, sessionCookie, signSession } from "../../auth";
 import { hashPassword, verifyPassword } from "../../crypto";
-import { persist } from "../../db";
+import { persist, flushPersistence } from "../../db";
 import { env } from "../../env";
 import { badRequest, forbidden, notFound } from "../../errors";
 import { userSummary } from "../../mappers";
@@ -64,6 +64,7 @@ route(
   async (c) => {
     const { challengeId, code } = await c.body(otpVerifySchema);
     const user = consumeOtp(challengeId, code);
+    await flushPersistence().catch((err) => console.error("[auth:otp:verify] Persistence flush failed:", err));
     return startSession(c, user);
   },
   { auth: "optional", bucket: "auth" },
@@ -221,7 +222,13 @@ route("PUT", "/me/personalization", async (c) => {
 
 route("GET", "/me/blocks", (c) => {
   const u = requireUser(c.user);
-  return c.d.blocks.filter((b) => b.userId === u.id).map((b) => ({ kind: b.kind, user: userSummary(c.d, c.d.users.find((x) => x.id === b.targetId)!) })).filter((b) => b.user);
+  return c.d.blocks
+    .filter((b) => b.userId === u.id)
+    .map((b) => ({
+      kind: b.kind,
+      user: userSummary(c.d, c.d.users.find((x) => x.id === b.targetId)!),
+    }))
+    .filter((b) => b.user);
 });
 
 route("POST", "/me/blocks", async (c) => {
@@ -231,14 +238,56 @@ route("POST", "/me/blocks", async (c) => {
   if (!c.d.users.some((x) => x.id === targetId)) throw notFound("User");
   c.d.blocks = c.d.blocks.filter((b) => !(b.userId === u.id && b.targetId === targetId));
   c.d.blocks.push({ userId: u.id, targetId, kind, isDemo: false });
-  if (kind === "BLOCK") c.d.follows = c.d.follows.filter((f) => !((f.followerId === u.id && f.followingId === targetId) || (f.followerId === targetId && f.followingId === u.id)));
+  if (kind === "BLOCK") {
+    c.d.follows = c.d.follows.filter(
+      (f) => !((f.followerId === u.id && f.followingId === targetId) || (f.followerId === targetId && f.followingId === u.id))
+    );
+  }
   persist();
-  return { ok: true };
+  await flushPersistence().catch((err) => console.error("[auth:blocks] Flush failed:", err));
+  return { ok: true, kind, targetId };
 });
 
-route("DELETE", "/me/blocks/:id", (c) => {
+route("POST", "/me/mutes", async (c) => {
+  const u = requireUser(c.user);
+  const { targetId } = await c.body(z.object({ targetId: z.string() }));
+  if (targetId === u.id) throw badRequest("You cannot mute yourself.");
+  if (!c.d.users.some((x) => x.id === targetId)) throw notFound("User");
+  c.d.blocks = c.d.blocks.filter((b) => !(b.userId === u.id && b.targetId === targetId));
+  c.d.blocks.push({ userId: u.id, targetId, kind: "MUTE", isDemo: false });
+  persist();
+  await flushPersistence().catch((err) => console.error("[auth:mutes] Flush failed:", err));
+  return { ok: true, kind: "MUTE", targetId };
+});
+
+route("DELETE", "/me/blocks/:id", async (c) => {
   const u = requireUser(c.user);
   c.d.blocks = c.d.blocks.filter((b) => !(b.userId === u.id && b.targetId === c.params.id));
   persist();
-  return { ok: true };
+  await flushPersistence().catch((err) => console.error("[auth:unblock] Flush failed:", err));
+  return { ok: true, unblocked: c.params.id };
+});
+
+route("POST", "/me/unblock/:id", async (c) => {
+  const u = requireUser(c.user);
+  c.d.blocks = c.d.blocks.filter((b) => !(b.userId === u.id && b.targetId === c.params.id));
+  persist();
+  await flushPersistence().catch((err) => console.error("[auth:unblock] Flush failed:", err));
+  return { ok: true, unblocked: c.params.id };
+});
+
+route("DELETE", "/me/mutes/:id", async (c) => {
+  const u = requireUser(c.user);
+  c.d.blocks = c.d.blocks.filter((b) => !(b.userId === u.id && b.targetId === c.params.id));
+  persist();
+  await flushPersistence().catch((err) => console.error("[auth:unmute] Flush failed:", err));
+  return { ok: true, unmuted: c.params.id };
+});
+
+route("POST", "/me/unmute/:id", async (c) => {
+  const u = requireUser(c.user);
+  c.d.blocks = c.d.blocks.filter((b) => !(b.userId === u.id && b.targetId === c.params.id));
+  persist();
+  await flushPersistence().catch((err) => console.error("[auth:unmute] Flush failed:", err));
+  return { ok: true, unmuted: c.params.id };
 });

@@ -1,5 +1,5 @@
 "use client";
-import { ArrowLeft, Ban, MessageSquare, Paperclip, Send, X } from "lucide-react";
+import { ArrowLeft, Ban, Download, FileText, MessageSquare, Paperclip, RotateCcw, Send, X, ZoomIn, ZoomOut } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -12,13 +12,145 @@ import { Notice } from "@/components/ui/section";
 import { ListSkeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/state";
 import { useGet, useSend, useInvalidate } from "@/hooks/use-api";
-import { api, uploadFile } from "@/lib/api";
+import { api, resolveMediaUrl, uploadFile } from "@/lib/api";
 import { compressImage } from "@/lib/image";
 import { profileHref } from "@/lib/links";
 import { cn, timeAgo, formatTime } from "@/lib/utils";
 import type { ConversationDTO, MessageDTO } from "@/types/dto";
 import { ReportButton } from "./actions";
 import { useMe } from "@/hooks/use-me";
+
+interface ImageViewerProps {
+  image: { url: string; name: string } | null;
+  onClose: () => void;
+}
+
+function ImageViewerModal({ image, onClose }: ImageViewerProps) {
+  const [scale, setScale] = useState(1);
+  const [position, setPosition] = useState({ x: 0, y: 0 });
+  const isDragging = useRef(false);
+  const dragStart = useRef({ x: 0, y: 0 });
+
+  useEffect(() => {
+    if (!image) return;
+    setScale(1);
+    setPosition({ x: 0, y: 0 });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [image, onClose]);
+
+  if (!image) return null;
+
+  const zoomIn = () => setScale((s) => Math.min(s + 0.5, 4));
+  const zoomOut = () => setScale((s) => Math.max(s - 0.5, 0.5));
+  const resetZoom = () => {
+    setScale(1);
+    setPosition({ x: 0, y: 0 });
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (scale <= 1) return;
+    isDragging.current = true;
+    dragStart.current = { x: e.clientX - position.x, y: e.clientY - position.y };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging.current) return;
+    setPosition({
+      x: e.clientX - dragStart.current.x,
+      y: e.clientY - dragStart.current.y,
+    });
+  };
+
+  const handlePointerUp = () => {
+    isDragging.current = false;
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Image preview"
+      className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white backdrop-blur-md"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <header className="flex h-14 items-center justify-between border-b border-white/10 px-4">
+        <span className="max-w-[200px] truncate text-sm font-medium sm:max-w-md">{image.name}</span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={zoomOut}
+            aria-label="Zoom out"
+            className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10 transition-colors"
+          >
+            <ZoomOut className="h-5 w-5" />
+          </button>
+          <span className="w-12 text-center text-xs font-mono">{Math.round(scale * 100)}%</span>
+          <button
+            type="button"
+            onClick={zoomIn}
+            aria-label="Zoom in"
+            className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10 transition-colors"
+          >
+            <ZoomIn className="h-5 w-5" />
+          </button>
+          <button
+            type="button"
+            onClick={resetZoom}
+            aria-label="Reset zoom"
+            className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10 transition-colors"
+          >
+            <RotateCcw className="h-4 w-4" />
+          </button>
+          <a
+            href={image.url}
+            download={image.name}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Download original"
+            className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10 transition-colors"
+          >
+            <Download className="h-5 w-5" />
+          </a>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close image preview"
+            className="grid h-9 w-9 place-items-center rounded-lg hover:bg-white/10 transition-colors"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+      </header>
+
+      <div
+        className="flex-1 overflow-hidden flex items-center justify-center p-4 touch-none select-none"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onDoubleClick={() => (scale === 1 ? zoomIn() : resetZoom())}
+      >
+        <img
+          src={image.url}
+          alt={image.name}
+          style={{
+            transform: `scale(${scale}) translate(${position.x / scale}px, ${position.y / scale}px)`,
+            transition: isDragging.current ? "none" : "transform 0.15s ease-out",
+          }}
+          className="max-h-[85vh] max-w-[95vw] object-contain rounded-md shadow-2xl cursor-grab active:cursor-grabbing"
+          draggable={false}
+        />
+      </div>
+    </div>
+  );
+}
 
 function ConversationList({ items, active }: { items: ConversationDTO[]; active?: string | null }) {
   return (
@@ -52,6 +184,7 @@ function Thread({ id }: { id: string }) {
   const [text, setText] = useState("");
   const [files, setFiles] = useState<{ name: string; url: string }[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [viewingImage, setViewingImage] = useState<{ url: string; name: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -67,7 +200,7 @@ function Thread({ id }: { id: string }) {
           console.warn("[KaamSetu:Messages] Failed to mark messages as read:", err);
         });
     }
-  }, [id, q.data?.conversation?.unread, invalidate]);
+  }, [id, q.data?.conversation, invalidate]);
 
   const send = useSend<{ body: string; attachments?: { name: string; url: string }[] }, MessageDTO>("POST", `/conversations/${id}/messages`, {
     invalidate: ["/conversations", "/auth/me"],
@@ -133,12 +266,61 @@ function Thread({ id }: { id: string }) {
           return (
             <div key={m.id} className={cn("flex", mine ? "justify-end" : "justify-start")}>
               <div className={cn("max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm shadow-sm", mine ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md border bg-card")}>
-                <p className="whitespace-pre-wrap break-words">{m.body}</p>
-                {m.attachments.map((a) => (
-                  <a key={a.url} href={a.url} target="_blank" rel="noreferrer" className={cn("mt-1.5 flex items-center gap-1.5 text-xs font-semibold underline", mine ? "text-primary-foreground" : "text-primary")}>
-                    <Paperclip className="h-3.5 w-3.5" aria-hidden /> {a.name}
-                  </a>
-                ))}
+                {m.body && <p className="whitespace-pre-wrap break-words">{m.body}</p>}
+                {m.attachments?.map((a) => {
+                  const isImage = /\.(jpe?g|png|webp|gif)$/i.test(a.url) || /\.(jpe?g|png|webp|gif)$/i.test(a.name);
+                  const mediaUrl = resolveMediaUrl(a.url);
+
+                  if (isImage) {
+                    return (
+                      <div key={a.url} className="mt-2 overflow-hidden rounded-xl border border-black/10 dark:border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setViewingImage({ url: mediaUrl, name: a.name })}
+                          className="group relative block w-full text-left overflow-hidden bg-black/5"
+                          aria-label={`Open photo: ${a.name}`}
+                        >
+                          <img
+                            src={mediaUrl}
+                            alt={a.name}
+                            loading="lazy"
+                            className="max-h-60 w-full rounded-lg object-cover transition-transform group-hover:scale-105"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = "none";
+                              const fallback = e.currentTarget.parentElement?.querySelector(".fallback-link");
+                              if (fallback) fallback.classList.remove("hidden");
+                            }}
+                          />
+                          <div className="fallback-link hidden p-2.5">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold underline">
+                              <Paperclip className="h-3.5 w-3.5" /> {a.name}
+                            </span>
+                          </div>
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <a
+                      key={a.url}
+                      href={mediaUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      download={a.name}
+                      className={cn(
+                        "mt-2 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors",
+                        mine
+                          ? "border-primary-foreground/30 bg-primary-foreground/15 text-primary-foreground hover:bg-primary-foreground/25"
+                          : "border-border bg-muted/60 text-foreground hover:bg-muted"
+                      )}
+                    >
+                      <FileText className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+                      <span className="truncate">{a.name}</span>
+                      <Download className="ml-auto h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
+                    </a>
+                  );
+                })}
                 <p className={cn("mt-1 text-[11px]", mine ? "text-primary-foreground/75" : "text-muted-foreground")}>
                   {formatTime(m.createdAt)}
                   {mine && m.read ? " · Seen" : ""}
@@ -149,6 +331,7 @@ function Thread({ id }: { id: string }) {
         })}
         <div ref={endRef} />
       </div>
+      <ImageViewerModal image={viewingImage} onClose={() => setViewingImage(null)} />
       {blocked ? (
         <div className="flex items-center gap-2 border-t bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
           <Ban className="h-4 w-4" aria-hidden /> You can&apos;t send messages in this conversation.

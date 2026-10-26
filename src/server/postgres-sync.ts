@@ -17,6 +17,10 @@ import type {
   User,
   FarmerProfile,
   ProfessionalProfile,
+  BuyerProfile,
+  ExpertProfile,
+  Organization,
+  Fpo,
   Service,
   ServiceRequest,
   PortfolioEntry,
@@ -253,6 +257,81 @@ export async function loadDbFromPostgres(): Promise<Db> {
       isDemo: f.isDemo,
     };
     syncedFingerprints.set(`farmer:${f.userId}`, `${f.userId}:${f.farmingSince}`);
+    return fp;
+  });
+
+  // 4b. Buyer profiles
+  const buyers = await prisma.buyerProfile.findMany();
+  d.buyerProfiles = buyers.map((b) => {
+    const bp: BuyerProfile = {
+      userId: b.userId,
+      businessName: b.businessName,
+      industry: b.industry,
+      district: b.district,
+      state: b.state,
+      about: b.about,
+      cropsPurchased: b.cropsPurchased,
+      contactOptions: b.contactOptions as any,
+      isDemo: b.isDemo,
+    };
+    syncedFingerprints.set(`buyer:${b.userId}`, `${b.userId}:${b.businessName}`);
+    return bp;
+  });
+
+  // 4c. Expert profiles
+  const experts = await prisma.expertProfile.findMany();
+  d.expertProfiles = experts.map((e) => {
+    const ep: ExpertProfile = {
+      userId: e.userId,
+      category: e.category as ExpertProfile["category"],
+      qualification: e.qualification,
+      organization: e.organization,
+      specialization: e.specialization,
+      experienceYears: e.experienceYears,
+      district: e.district,
+      state: e.state,
+      about: e.about,
+      languages: e.languages,
+      isDemo: e.isDemo,
+    };
+    syncedFingerprints.set(`expert:${e.userId}`, `${e.userId}:${e.category}`);
+    return ep;
+  });
+
+  // 4d. Organizations
+  const orgs = await prisma.organization.findMany();
+  d.organizations = orgs.map((o) => {
+    const op: Organization = {
+      id: o.id,
+      userId: o.userId,
+      name: o.name,
+      department: o.department,
+      website: o.website ?? "",
+      state: o.state,
+      district: o.district ?? undefined,
+      about: o.about,
+      isDemo: o.isDemo,
+    };
+    syncedFingerprints.set(`org:${o.id}`, `${o.id}:${o.name}`);
+    return op;
+  });
+
+  // 4e. FPOs
+  const fpos = await prisma.fpo.findMany({ include: { members: true } });
+  d.fpos = fpos.map((f) => {
+    const fp: Fpo = {
+      id: f.id,
+      userId: f.userId,
+      name: f.name,
+      district: f.district,
+      state: f.state,
+      about: f.about,
+      crops: f.crops,
+      foundedYear: f.foundedYear,
+      memberIds: f.members.map((m) => m.farmerId),
+      isDemo: f.isDemo,
+    };
+    syncedFingerprints.set(`fpo:${f.id}`, `${f.id}:${f.name}`);
     return fp;
   });
 
@@ -625,7 +704,7 @@ export async function loadDbFromPostgres(): Promise<Db> {
       conversationId: m.conversationId,
       senderId: m.senderId,
       body: m.body,
-      attachments: [],
+      attachments: Array.isArray(m.attachments) ? (m.attachments as any) : [],
       readBy: m.readBy,
       createdAt: m.createdAt.toISOString(),
       isDemo: m.isDemo,
@@ -684,7 +763,7 @@ export async function loadDbFromPostgres(): Promise<Db> {
     };
   });
 
-  // 17. Follows
+  // 24. Follows
   const follows = await prisma.follow.findMany();
   d.follows = follows.map((f) => {
     syncedFingerprints.set(`follow:${f.followerId}:${f.followingId}`, `${f.followerId}:${f.followingId}`);
@@ -693,6 +772,99 @@ export async function loadDbFromPostgres(): Promise<Db> {
       followingId: f.followingId,
       createdAt: f.createdAt.toISOString(),
       isDemo: f.isDemo,
+    };
+  });
+
+  // 25. User Blocks & Mutes
+  const blocks = await prisma.userBlock.findMany();
+  d.blocks = blocks.map((b) => {
+    syncedFingerprints.set(`block:${b.userId}:${b.targetId}`, `${b.userId}:${b.targetId}:${b.kind}`);
+    return {
+      userId: b.userId,
+      targetId: b.targetId,
+      kind: b.kind as any,
+      isDemo: b.isDemo,
+    };
+  });
+
+  // 26. Reels
+  const reels = await prisma.reel.findMany();
+  d.reels = reels.map((r) => {
+    syncedFingerprints.set(`reel:${r.id}`, `${r.id}:${r.videoUrl}`);
+    return {
+      id: r.id,
+      authorId: r.authorId,
+      caption: r.caption,
+      category: r.category as any,
+      tags: r.tags,
+      scene: r.scene as any,
+      durationSec: r.durationSec,
+      videoUrl: r.videoUrl ?? undefined,
+      posterUrl: r.posterUrl ?? undefined,
+      hidden: r.hidden,
+      createdAt: r.createdAt.toISOString(),
+      isDemo: r.isDemo,
+    };
+  });
+
+  // 27. Stories
+  const stories = await prisma.story.findMany();
+  d.stories = stories.map((s) => {
+    syncedFingerprints.set(`story:${s.id}`, s.id);
+    return {
+      id: s.id,
+      kind: s.kind as any,
+      title: s.title,
+      body: s.body,
+      authorId: s.authorId,
+      link: s.link,
+      scene: s.scene as any,
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString(),
+      isDemo: s.isDemo,
+    };
+  });
+
+  // 28. Connections
+  const conns = await prisma.connection.findMany();
+  d.connections = conns.map((c) => {
+    syncedFingerprints.set(`conn:${c.requesterId}:${c.receiverId}`, `${c.requesterId}:${c.receiverId}:${c.status}`);
+    return {
+      id: c.id,
+      requesterId: c.requesterId,
+      receiverId: c.receiverId,
+      status: c.status as any,
+      createdAt: c.createdAt.toISOString(),
+      updatedAt: c.createdAt.toISOString(),
+      isDemo: c.isDemo,
+    };
+  });
+
+  // 29. Likes
+  const likes = await prisma.like.findMany();
+  d.likes = likes.map((l) => {
+    syncedFingerprints.set(`like:${l.userId}:${l.targetType}:${l.targetId}`, `${l.userId}:${l.targetType}:${l.targetId}`);
+    return {
+      id: `${l.userId}:${l.targetType}:${l.targetId}`,
+      userId: l.userId,
+      targetType: l.targetType as any,
+      targetId: l.targetId,
+      createdAt: l.createdAt.toISOString(),
+      isDemo: l.isDemo,
+    };
+  });
+
+  // 30. Saved Items
+  const saved = await prisma.savedItem.findMany();
+  d.saved = saved.map((s) => {
+    syncedFingerprints.set(`saved:${s.userId}:${s.targetType}:${s.targetId}`, `${s.userId}:${s.targetType}:${s.targetId}`);
+    return {
+      id: `${s.userId}:${s.targetType}:${s.targetId}`,
+      userId: s.userId,
+      targetType: s.targetType as any,
+      targetId: s.targetId,
+      createdAt: s.createdAt.toISOString(),
+      isDemo: s.isDemo,
     };
   });
 
@@ -708,14 +880,70 @@ export async function loadDbFromPostgres(): Promise<Db> {
  */
 export async function syncDbToPostgres(d: Db): Promise<void> {
   try {
-    // ───────────── 1. Users ─────────────
     const currentUsers = new Set(d.users.map((u) => u.id));
-    for (const [key] of syncedFingerprints) {
-      if (key.startsWith("user:")) {
-        const id = key.slice(5);
-        if (!currentUsers.has(id)) {
-          await prisma.user.deleteMany({ where: { id } });
-          syncedFingerprints.delete(key);
+
+    // ───────────── 0. Reference Catalog (Custom Professions & Skills) ─────────────
+    for (const p of d.professions) {
+      const fp = `${p.id}:${p.status}:${p.name}`;
+      if (syncedFingerprints.get(`prof:${p.id}`) === fp) continue;
+      await prisma.profession.upsert({
+        where: { id: p.id },
+        create: {
+          id: p.id,
+          categoryId: p.categoryId,
+          name: p.name,
+          nameHi: p.nameHi,
+          emoji: p.emoji,
+          synonyms: p.synonyms,
+          suggestedSkills: p.suggestedSkills,
+          suggestedServices: p.suggestedServices,
+          attributes: (p.attributes as any) || [],
+          dashboard: p.dashboard,
+          farmModules: p.farmModules,
+          status: p.status,
+          custom: p.custom,
+          createdBy: p.createdBy ?? null,
+          isDemo: p.isDemo,
+        },
+        update: {
+          status: p.status,
+          name: p.name,
+          nameHi: p.nameHi,
+          emoji: p.emoji,
+        },
+      });
+      syncedFingerprints.set(`prof:${p.id}`, fp);
+    }
+
+    for (const s of d.skillCatalog) {
+      const fp = `${s.id}:${s.name}:${s.status}`;
+      if (syncedFingerprints.get(`skill:${s.id}`) === fp) continue;
+      await prisma.skill.upsert({
+        where: { name: s.name },
+        create: {
+          id: s.id,
+          name: s.name,
+          professionIds: s.professionIds,
+          status: s.status,
+          isDemo: s.isDemo,
+        },
+        update: {
+          professionIds: s.professionIds,
+          status: s.status,
+        },
+      });
+      syncedFingerprints.set(`skill:${s.id}`, fp);
+    }
+
+    // ───────────── 1. Users ─────────────
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("user:")) {
+          const id = key.slice(5);
+          if (!currentUsers.has(id)) {
+            await prisma.user.deleteMany({ where: { id } });
+            syncedFingerprints.delete(key);
+          }
         }
       }
     }
@@ -764,12 +992,14 @@ export async function syncDbToPostgres(d: Db): Promise<void> {
 
     // ───────────── 2. Professional Profiles ─────────────
     const currentPros = new Set(d.professionalProfiles.map((p) => p.userId));
-    for (const [key] of syncedFingerprints) {
-      if (key.startsWith("pro:")) {
-        const id = key.slice(4);
-        if (!currentPros.has(id)) {
-          await prisma.professionalProfile.deleteMany({ where: { userId: id } });
-          syncedFingerprints.delete(key);
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("pro:")) {
+          const id = key.slice(4);
+          if (!currentPros.has(id)) {
+            await prisma.professionalProfile.deleteMany({ where: { userId: id } });
+            syncedFingerprints.delete(key);
+          }
         }
       }
     }
@@ -833,12 +1063,14 @@ export async function syncDbToPostgres(d: Db): Promise<void> {
 
     // ───────────── 3. Farmer Profiles ─────────────
     const currentFarmers = new Set(d.farmerProfiles.map((f) => f.userId));
-    for (const [key] of syncedFingerprints) {
-      if (key.startsWith("farmer:")) {
-        const id = key.slice(7);
-        if (!currentFarmers.has(id)) {
-          await prisma.farmerProfile.deleteMany({ where: { userId: id } });
-          syncedFingerprints.delete(key);
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("farmer:")) {
+          const id = key.slice(7);
+          if (!currentFarmers.has(id)) {
+            await prisma.farmerProfile.deleteMany({ where: { userId: id } });
+            syncedFingerprints.delete(key);
+          }
         }
       }
     }
@@ -890,6 +1122,156 @@ export async function syncDbToPostgres(d: Db): Promise<void> {
         },
       });
       syncedFingerprints.set(`farmer:${f.userId}`, fp);
+    }
+
+    // ───────────── 3b. Buyer Profiles ─────────────
+    const currentBuyers = new Set(d.buyerProfiles.map((b) => b.userId));
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("buyer:")) {
+          const id = key.slice(6);
+          if (!currentBuyers.has(id)) {
+            await prisma.buyerProfile.deleteMany({ where: { userId: id } });
+            syncedFingerprints.delete(key);
+          }
+        }
+      }
+    }
+    for (const b of d.buyerProfiles) {
+      if (!currentUsers.has(b.userId)) continue;
+      const fp = `${b.userId}:${b.businessName}:${b.industry}:${b.district}`;
+      if (syncedFingerprints.get(`buyer:${b.userId}`) === fp) continue;
+      await prisma.buyerProfile.upsert({
+        where: { userId: b.userId },
+        create: {
+          userId: b.userId,
+          businessName: b.businessName,
+          industry: b.industry,
+          district: b.district,
+          state: b.state,
+          about: b.about,
+          cropsPurchased: b.cropsPurchased,
+          contactOptions: b.contactOptions as any,
+          isDemo: b.isDemo,
+        },
+        update: {
+          businessName: b.businessName,
+          industry: b.industry,
+          district: b.district,
+          state: b.state,
+          about: b.about,
+          cropsPurchased: b.cropsPurchased,
+          contactOptions: b.contactOptions as any,
+        },
+      });
+      syncedFingerprints.set(`buyer:${b.userId}`, fp);
+    }
+
+    // ───────────── 3c. Expert Profiles ─────────────
+    const currentExperts = new Set(d.expertProfiles.map((e) => e.userId));
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("expert:")) {
+          const id = key.slice(7);
+          if (!currentExperts.has(id)) {
+            await prisma.expertProfile.deleteMany({ where: { userId: id } });
+            syncedFingerprints.delete(key);
+          }
+        }
+      }
+    }
+    for (const ep of d.expertProfiles) {
+      if (!currentUsers.has(ep.userId)) continue;
+      const fp = `${ep.userId}:${ep.category}:${ep.experienceYears}:${ep.district}`;
+      if (syncedFingerprints.get(`expert:${ep.userId}`) === fp) continue;
+      await prisma.expertProfile.upsert({
+        where: { userId: ep.userId },
+        create: {
+          userId: ep.userId,
+          category: ep.category,
+          qualification: ep.qualification,
+          organization: ep.organization,
+          specialization: ep.specialization,
+          experienceYears: ep.experienceYears,
+          district: ep.district,
+          state: ep.state,
+          about: ep.about,
+          languages: ep.languages,
+          isDemo: ep.isDemo,
+        },
+        update: {
+          category: ep.category,
+          qualification: ep.qualification,
+          organization: ep.organization,
+          specialization: ep.specialization,
+          experienceYears: ep.experienceYears,
+          district: ep.district,
+          state: ep.state,
+          about: ep.about,
+          languages: ep.languages,
+        },
+      });
+      syncedFingerprints.set(`expert:${ep.userId}`, fp);
+    }
+
+    // ───────────── 3d. Organizations ─────────────
+    for (const org of d.organizations) {
+      if (!currentUsers.has(org.userId)) continue;
+      const fp = `${org.id}:${org.name}:${org.department}`;
+      if (syncedFingerprints.get(`org:${org.id}`) === fp) continue;
+      await prisma.organization.upsert({
+        where: { id: org.id },
+        create: {
+          id: org.id,
+          userId: org.userId,
+          name: org.name,
+          department: org.department,
+          website: org.website ?? "",
+          state: org.state,
+          district: org.district ?? null,
+          about: org.about,
+          isDemo: org.isDemo,
+        },
+        update: {
+          name: org.name,
+          department: org.department,
+          website: org.website ?? "",
+          state: org.state,
+          district: org.district ?? null,
+          about: org.about,
+        },
+      });
+      syncedFingerprints.set(`org:${org.id}`, fp);
+    }
+
+    // ───────────── 3e. FPOs ─────────────
+    for (const fpo of d.fpos) {
+      if (!currentUsers.has(fpo.userId)) continue;
+      const fp = `${fpo.id}:${fpo.name}:${fpo.crops.join(",")}`;
+      if (syncedFingerprints.get(`fpo:${fpo.id}`) === fp) continue;
+      await prisma.fpo.upsert({
+        where: { id: fpo.id },
+        create: {
+          id: fpo.id,
+          userId: fpo.userId,
+          name: fpo.name,
+          district: fpo.district,
+          state: fpo.state,
+          about: fpo.about,
+          crops: fpo.crops,
+          foundedYear: fpo.foundedYear,
+          isDemo: fpo.isDemo,
+        },
+        update: {
+          name: fpo.name,
+          district: fpo.district,
+          state: fpo.state,
+          about: fpo.about,
+          crops: fpo.crops,
+          foundedYear: fpo.foundedYear,
+        },
+      });
+      syncedFingerprints.set(`fpo:${fpo.id}`, fp);
     }
 
     // ───────────── 4. Services ─────────────
@@ -1391,12 +1773,14 @@ export async function syncDbToPostgres(d: Db): Promise<void> {
           conversationId: m.conversationId,
           senderId: m.senderId,
           body: m.body,
+          attachments: (m.attachments as any) || [],
           readBy: m.readBy,
           isDemo: m.isDemo,
           createdAt: new Date(m.createdAt),
         },
         update: {
           readBy: m.readBy,
+          attachments: (m.attachments as any) || [],
         },
       });
       syncedFingerprints.set(`msg:${m.id}`, m.id);
@@ -1430,16 +1814,18 @@ export async function syncDbToPostgres(d: Db): Promise<void> {
 
     // ───────────── 15. Follows ─────────────
     const currentFollows = new Set(d.follows.map((f) => `${f.followerId}:${f.followingId}`));
-    for (const [key] of syncedFingerprints) {
-      if (key.startsWith("follow:")) {
-        const parts = key.slice(7).split(":");
-        const followerId = parts[0];
-        const followingId = parts[1];
-        if (followerId && followingId && !currentFollows.has(`${followerId}:${followingId}`)) {
-          await prisma.follow.deleteMany({
-            where: { followerId, followingId },
-          });
-          syncedFingerprints.delete(key);
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("follow:")) {
+          const parts = key.slice(7).split(":");
+          const followerId = parts[0];
+          const followingId = parts[1];
+          if (followerId && followingId && !currentFollows.has(`${followerId}:${followingId}`)) {
+            await prisma.follow.deleteMany({
+              where: { followerId, followingId },
+            });
+            syncedFingerprints.delete(key);
+          }
         }
       }
     }
@@ -1496,6 +1882,202 @@ export async function syncDbToPostgres(d: Db): Promise<void> {
         },
       });
       syncedFingerprints.set(`verif:${vr.id}`, fp);
+    }
+
+    // ───────────── 17. User Blocks & Mutes ─────────────
+    const currentBlocks = new Set(d.blocks.map((b) => `${b.userId}:${b.targetId}`));
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("block:")) {
+          const parts = key.slice(6).split(":");
+          const uId = parts[0];
+          const tId = parts[1];
+          if (uId && tId && !currentBlocks.has(`${uId}:${tId}`)) {
+            await prisma.userBlock.deleteMany({
+              where: { userId: uId, targetId: tId },
+            });
+            syncedFingerprints.delete(key);
+          }
+        }
+      }
+    }
+    for (const b of d.blocks) {
+      if (!currentUsers.has(b.userId) || !currentUsers.has(b.targetId)) continue;
+      const fp = `${b.userId}:${b.targetId}:${b.kind}`;
+      if (syncedFingerprints.get(`block:${b.userId}:${b.targetId}`) === fp) continue;
+      await prisma.userBlock.upsert({
+        where: {
+          userId_targetId: {
+            userId: b.userId,
+            targetId: b.targetId,
+          },
+        },
+        create: {
+          userId: b.userId,
+          targetId: b.targetId,
+          kind: b.kind as any,
+          isDemo: b.isDemo,
+        },
+        update: {
+          kind: b.kind as any,
+        },
+      });
+      syncedFingerprints.set(`block:${b.userId}:${b.targetId}`, fp);
+    }
+
+    // ───────────── 18. Reels ─────────────
+    const currentReels = new Set(d.reels.map((r) => r.id));
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("reel:")) {
+          const id = key.slice(5);
+          if (!currentReels.has(id)) {
+            await prisma.reel.deleteMany({ where: { id } });
+            syncedFingerprints.delete(key);
+          }
+        }
+      }
+    }
+    for (const r of d.reels) {
+      if (!currentUsers.has(r.authorId)) continue;
+      const fp = `${r.id}:${r.videoUrl}:${r.hidden}`;
+      if (syncedFingerprints.get(`reel:${r.id}`) === fp) continue;
+      await prisma.reel.upsert({
+        where: { id: r.id },
+        create: {
+          id: r.id,
+          authorId: r.authorId,
+          caption: r.caption,
+          category: r.category,
+          tags: r.tags,
+          scene: r.scene,
+          durationSec: r.durationSec,
+          videoUrl: r.videoUrl ?? null,
+          posterUrl: r.posterUrl ?? null,
+          hidden: r.hidden,
+          isDemo: r.isDemo,
+          createdAt: new Date(r.createdAt),
+        },
+        update: {
+          caption: r.caption,
+          videoUrl: r.videoUrl ?? null,
+          posterUrl: r.posterUrl ?? null,
+          hidden: r.hidden,
+        },
+      });
+      syncedFingerprints.set(`reel:${r.id}`, fp);
+    }
+
+    // ───────────── 19. Stories ─────────────
+    const currentStories = new Set(d.stories.map((s) => s.id));
+    if (currentUsers.size > 0) {
+      for (const [key] of syncedFingerprints) {
+        if (key.startsWith("story:")) {
+          const id = key.slice(6);
+          if (!currentStories.has(id)) {
+            await prisma.story.deleteMany({ where: { id } });
+            syncedFingerprints.delete(key);
+          }
+        }
+      }
+    }
+    for (const s of d.stories) {
+      if (!currentUsers.has(s.authorId)) continue;
+      if (syncedFingerprints.has(`story:${s.id}`)) continue;
+      await prisma.story.upsert({
+        where: { id: s.id },
+        create: {
+          id: s.id,
+          kind: s.kind,
+          title: s.title,
+          body: s.body,
+          authorId: s.authorId,
+          link: s.link,
+          scene: s.scene,
+          isDemo: s.isDemo,
+          createdAt: new Date(s.createdAt),
+          expiresAt: new Date(s.expiresAt),
+        },
+        update: {},
+      });
+      syncedFingerprints.set(`story:${s.id}`, s.id);
+    }
+
+    // ───────────── 20. Connections ─────────────
+    for (const c of d.connections) {
+      if (!currentUsers.has(c.requesterId) || !currentUsers.has(c.receiverId)) continue;
+      const fp = `${c.requesterId}:${c.receiverId}:${c.status}`;
+      if (syncedFingerprints.get(`conn:${c.requesterId}:${c.receiverId}`) === fp) continue;
+      await prisma.connection.upsert({
+        where: {
+          requesterId_receiverId: {
+            requesterId: c.requesterId,
+            receiverId: c.receiverId,
+          },
+        },
+        create: {
+          id: c.id,
+          requesterId: c.requesterId,
+          receiverId: c.receiverId,
+          status: c.status as any,
+          isDemo: c.isDemo,
+          createdAt: new Date(c.createdAt),
+        },
+        update: {
+          status: c.status as any,
+        },
+      });
+      syncedFingerprints.set(`conn:${c.requesterId}:${c.receiverId}`, fp);
+    }
+
+    // ───────────── 21. Likes ─────────────
+    for (const l of d.likes) {
+      if (!currentUsers.has(l.userId)) continue;
+      const fp = `${l.userId}:${l.targetType}:${l.targetId}`;
+      if (syncedFingerprints.has(`like:${fp}`)) continue;
+      await prisma.like.upsert({
+        where: {
+          userId_targetType_targetId: {
+            userId: l.userId,
+            targetType: l.targetType as any,
+            targetId: l.targetId,
+          },
+        },
+        create: {
+          userId: l.userId,
+          targetType: l.targetType as any,
+          targetId: l.targetId,
+          isDemo: l.isDemo,
+          createdAt: new Date(l.createdAt),
+        },
+        update: {},
+      });
+      syncedFingerprints.set(`like:${fp}`, fp);
+    }
+
+    // ───────────── 22. Saved Items ─────────────
+    for (const s of d.saved) {
+      if (!currentUsers.has(s.userId)) continue;
+      const fp = `${s.userId}:${s.targetType}:${s.targetId}`;
+      if (syncedFingerprints.has(`saved:${fp}`)) continue;
+      await prisma.savedItem.upsert({
+        where: {
+          userId_targetType_targetId: {
+            userId: s.userId,
+            targetType: s.targetType as any,
+            targetId: s.targetId,
+          },
+        },
+        create: {
+          userId: s.userId,
+          targetType: s.targetType as any,
+          targetId: s.targetId,
+          isDemo: s.isDemo,
+          createdAt: new Date(s.createdAt),
+        },
+        update: {},
+      });
+      syncedFingerprints.set(`saved:${fp}`, fp);
     }
   } catch (err) {
     console.error("[postgres-sync] Persistent write failure to PostgreSQL:", err);

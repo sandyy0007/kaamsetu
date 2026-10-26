@@ -4,7 +4,7 @@
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHmac, createHash, randomBytes } from "node:crypto";
 import { env } from "./env";
 import { badRequest } from "./errors";
 
@@ -16,7 +16,7 @@ export interface StorageProvider {
 export class LocalDiskStorage implements StorageProvider {
   private dir = path.resolve(process.cwd(), env().STORAGE_LOCAL_DIR);
   private file(key: string) {
-    if (!/^[a-z0-9_-]{4,80}\.(jpg|png|webp|mp4|webm)$/i.test(key)) throw badRequest("Invalid file name.");
+    if (!/^[a-z0-9_-]{4,128}\.(jpg|png|webp|mp4|webm)$/i.test(key)) throw badRequest("Invalid file name.");
     return path.join(this.dir, key); // key is validated: no path separators possible
   }
   async put(key: string, data: Buffer) {
@@ -32,45 +32,142 @@ export class LocalDiskStorage implements StorageProvider {
   }
 }
 
+function hmac(key: Buffer | string, data: string): Buffer {
+  return createHmac("sha256", key).update(data, "utf8").digest();
+}
+
+function sha256Hex(data: Buffer | Uint8Array | string): string {
+  return createHash("sha256").update(data).digest("hex");
+}
+
 export class S3StorageProvider implements StorageProvider {
   private endpoint = env().S3_ENDPOINT || "https://s3.amazonaws.com";
   private bucket = env().S3_BUCKET;
   private accessKey = env().S3_ACCESS_KEY;
   private secretKey = env().S3_SECRET_KEY;
+  private region = env().S3_REGION || "us-east-1";
 
   constructor() {
     if (!this.bucket || !this.accessKey || !this.secretKey) {
-      console.warn("[storage:s3] BLOCKED BY CREDENTIALS: S3_BUCKET, S3_ACCESS_KEY, or S3_SECRET_KEY not configured.");
+      console.warn("[storage:s3] WARNING: S3_BUCKET, S3_ACCESS_KEY, or S3_SECRET_KEY not fully configured.");
     }
+  }
+
+  private signRequest(method: "PUT" | "GET", url: URL, headers: Record<string, string>, payload: Buffer | string = ""): Record<string, string> {
+    if (!this.accessKey || !this.secretKey) {
+      throw new Error("S3 credentials (S3_ACCESS_KEY, S3_SECRET_KEY) are missing.");
+    }
+
+    const amzDate = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+    const dateStamp = amzDate.slice(0, 8);
+    const service = "s3";
+    const region = this.region || "us-east-1";
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+
+    const payloadHash = sha256Hex(payload);
+
+    const mergedHeaders: Record<string, string> = {
+      ...headers,
+      host: url.host,
+      "x-amz-date": amzDate,
+      "x-amz-content-sha256": payloadHash,
+    };
+
+    const sortedHeaderKeys = Object.keys(mergedHeaders)
+      .map((k) => k.toLowerCase())
+      .sort();
+
+    const canonicalHeaders = sortedHeaderKeys
+      .map((k) => `${k}:${mergedHeaders[k].trim()}\n`)
+      .join("");
+
+    const signedHeaders = sortedHeaderKeys.join(";");
+
+    const canonicalRequest = [
+      method,
+      url.pathname,
+      url.search ? url.search.slice(1) : "",
+      canonicalHeaders,
+      signedHeaders,
+      payloadHash,
+    ].join("\n");
+
+    const stringToSign = [
+      "AWS4-HMAC-SHA256",
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest),
+    ].join("\n");
+
+    const kDate = hmac("AWS4" + this.secretKey, dateStamp);
+    const kRegion = hmac(kDate, region);
+    const kService = hmac(kRegion, service);
+    const kSigning = hmac(kService, "aws4_request");
+    const signature = createHmac("sha256", kSigning).update(stringToSign, "utf8").digest("hex");
+
+    const authHeader = `AWS4-HMAC-SHA256 Credential=${this.accessKey}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+    return {
+      ...mergedHeaders,
+      Authorization: authHeader,
+    };
   }
 
   async put(key: string, data: Buffer): Promise<void> {
     if (!this.bucket || !this.accessKey || !this.secretKey) {
       throw new Error("S3 Storage is active but S3_BUCKET, S3_ACCESS_KEY, or S3_SECRET_KEY is missing (BLOCKED BY CREDENTIALS).");
     }
-    const url = `${this.endpoint.replace(/\/+$/, "")}/${this.bucket}/${key}`;
-    const res = await fetch(url, {
+    const cleanEndpoint = this.endpoint.replace(/\/+$/, "");
+    const targetUrl = new URL(`${cleanEndpoint}/${this.bucket}/${key}`);
+    const contentType = mimeForKey(key);
+
+    const signedHeaders = this.signRequest("PUT", targetUrl, { "content-type": contentType }, data);
+
+    const res = await fetch(targetUrl.toString(), {
       method: "PUT",
-      headers: {
-        "Content-Type": mimeForKey(key),
-        "x-amz-acl": "public-read",
-      },
+      headers: signedHeaders,
       body: new Uint8Array(data),
     });
+
     if (!res.ok) {
-      throw new Error(`S3 upload failed with HTTP ${res.status}: ${await res.text()}`);
+      const errText = await res.text().catch(() => "");
+      throw new Error(`S3 upload failed with HTTP ${res.status}: ${errText}`);
     }
   }
 
   async get(key: string): Promise<Buffer | null> {
     if (!this.bucket) return null;
-    const url = `${this.endpoint.replace(/\/+$/, "")}/${this.bucket}/${key}`;
+
+    if (env().S3_PUBLIC_URL) {
+      try {
+        const publicUrl = `${env().S3_PUBLIC_URL!.replace(/\/+$/, "")}/${key}`;
+        const res = await fetch(publicUrl);
+        if (res.ok) {
+          const arrayBuf = await res.arrayBuffer();
+          return Buffer.from(arrayBuf);
+        }
+      } catch (err) {
+        console.warn("[storage:s3] Public URL fetch failed, falling back to signed GET:", err);
+      }
+    }
+
+    if (!this.accessKey || !this.secretKey) return null;
+
+    const cleanEndpoint = this.endpoint.replace(/\/+$/, "");
+    const targetUrl = new URL(`${cleanEndpoint}/${this.bucket}/${key}`);
+
     try {
-      const res = await fetch(url);
+      const signedHeaders = this.signRequest("GET", targetUrl, {});
+      const res = await fetch(targetUrl.toString(), {
+        method: "GET",
+        headers: signedHeaders,
+      });
+
       if (!res.ok) return null;
       const arrayBuf = await res.arrayBuffer();
       return Buffer.from(arrayBuf);
-    } catch {
+    } catch (err) {
+      console.error("[storage:s3] Error downloading object:", key, err);
       return null;
     }
   }

@@ -19,6 +19,7 @@ export { newId } from "./crypto";
 
 const g = globalThis as unknown as {
   __ksDb?: Db;
+  __ksDbLoaded?: boolean;
   __ksPersistTimer?: NodeJS.Timeout;
   __ksInitPromise?: Promise<Db>;
 };
@@ -47,16 +48,22 @@ function load(): Db {
  * In DEMO_MODE, loads synchronously from in-memory/JSON snapshot.
  */
 export async function ensureDbLoaded(): Promise<Db> {
-  if (g.__ksDb) return g.__ksDb;
   const e = env();
   if (e.DEMO_MODE) {
-    g.__ksDb = load();
+    if (!g.__ksDb) {
+      g.__ksDb = load();
+      g.__ksDbLoaded = true;
+    }
     return g.__ksDb;
   }
-  g.__ksInitPromise ??= (async () => {
+  if (g.__ksDbLoaded && g.__ksDb) return g.__ksDb;
+  if (g.__ksInitPromise) return g.__ksInitPromise;
+
+  g.__ksInitPromise = (async () => {
     try {
       const loaded = await loadDbFromPostgres();
       g.__ksDb = loaded;
+      g.__ksDbLoaded = true;
       return loaded;
     } catch (err) {
       g.__ksInitPromise = undefined;
@@ -64,6 +71,10 @@ export async function ensureDbLoaded(): Promise<Db> {
     }
   })();
   return g.__ksInitPromise;
+}
+
+export function isDbLoaded(): boolean {
+  return Boolean(g.__ksDbLoaded);
 }
 
 export function db(): Db {
@@ -118,6 +129,8 @@ export async function flushPersistence(): Promise<void> {
 /** Test helper: replace the store with a fresh seed. */
 export function resetDb(next?: Db) {
   g.__ksDb = next ?? (env().DEMO_MODE ? buildDemoDb() : emptyDb());
+  g.__ksDbLoaded = true;
+  g.__ksInitPromise = undefined;
   migrateToProfessional(g.__ksDb);
   return g.__ksDb;
 }
