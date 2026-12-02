@@ -1,9 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Me, ProfessionalProfileDTO, ReputationDTO, ServiceRequestDTO, WorkOpportunityDTO } from "@/types/dto";
+import { resetEnvCache } from "@/server/env";
 import { call, fresh } from "./helpers";
 
+const prevOtpEnabled = process.env.OTP_ENABLED;
 beforeEach(() => {
+  process.env.OTP_ENABLED = "true";
+  resetEnvCache();
   fresh();
+});
+afterEach(() => {
+  if (prevOtpEnabled === undefined) delete process.env.OTP_ENABLED;
+  else process.env.OTP_ENABLED = prevOtpEnabled;
+  resetEnvCache();
 });
 
 describe("Feature Completion: Auth & Lifecycle", () => {

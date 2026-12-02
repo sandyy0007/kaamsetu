@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { Db, User } from "@/types/domain";
 import type { Me } from "@/types/dto";
-import { identitySchema, loginEmailSchema, loginPhoneSchema, notificationPrefsSchema, otpVerifySchema, privacySchema, professionalPrivacySchema, registerSchema, blockSchema, passwordResetRequestSchema, passwordResetConfirmSchema, changePasswordSchema } from "@/lib/schemas";
-import { clearSessionCookie, consumeOtp, createOtpChallenge, findUserByIdentifier, loginWithPassword, normalizePhone, registrationPayload, sessionCookie, signSession } from "../../auth";
+import { identitySchema, loginPhoneSchema, loginSchema, notificationPrefsSchema, otpVerifySchema, privacySchema, professionalPrivacySchema, registerSchema, blockSchema, passwordResetRequestSchema, passwordResetConfirmSchema, changePasswordSchema } from "@/lib/schemas";
+import { clearSessionCookie, consumeOtp, createOtpChallenge, createUser, findUserByIdentifier, loginWithPassword, normalizePhone, registrationPayload, sessionCookie, signSession } from "../../auth";
 import { hashPassword, verifyPassword } from "../../crypto";
 import { persist, flushPersistence } from "../../db";
 import { env } from "../../env";
@@ -36,12 +36,19 @@ const startSession = (ctx: Parameters<Parameters<typeof route>[2]>[0], user: Use
 
 route("GET", "/auth/me", (c) => (c.user ? buildMe(c.d, c.user) : null), { auth: "optional" });
 
+route("GET", "/auth/config", () => ({ otpEnabled: env().OTP_ENABLED }), { auth: "optional" });
+
 route(
   "POST",
   "/auth/register",
   async (c) => {
     const input = await c.body(registerSchema);
     const payload = registrationPayload(input);
+    if (!env().OTP_ENABLED) {
+      const user = createUser({ ...payload, phoneVerified: false });
+      await flushPersistence().catch((err) => console.error("[auth:register] Persistence flush failed:", err));
+      return startSession(c, user);
+    }
     const identifier = payload.phone ?? payload.email!;
     return createOtpChallenge(identifier, payload);
   },
@@ -52,6 +59,9 @@ route(
   "POST",
   "/auth/otp/request",
   async (c) => {
+    if (!env().OTP_ENABLED) {
+      throw forbidden("OTP authentication is temporarily disabled. Please sign in with your email or mobile number and password.");
+    }
     const { phone } = await c.body(loginPhoneSchema);
     return createOtpChallenge(normalizePhone(phone));
   },
@@ -62,6 +72,9 @@ route(
   "POST",
   "/auth/otp/verify",
   async (c) => {
+    if (!env().OTP_ENABLED) {
+      throw forbidden("OTP verification is temporarily disabled.");
+    }
     const { challengeId, code } = await c.body(otpVerifySchema);
     const user = consumeOtp(challengeId, code);
     await flushPersistence().catch((err) => console.error("[auth:otp:verify] Persistence flush failed:", err));
@@ -74,8 +87,9 @@ route(
   "POST",
   "/auth/login",
   async (c) => {
-    const { email, password } = await c.body(loginEmailSchema);
-    return startSession(c, loginWithPassword(email, password));
+    const input = await c.body(loginSchema);
+    const identifier = input.identifier ?? input.email!;
+    return startSession(c, loginWithPassword(identifier, input.password));
   },
   { auth: "optional", bucket: "auth" },
 );
@@ -84,6 +98,9 @@ route(
   "POST",
   "/auth/password/reset-request",
   async (c) => {
+    if (!env().OTP_ENABLED) {
+      throw forbidden("Password recovery is temporarily unavailable. Please contact an administrator for assistance.");
+    }
     const { identifier } = await c.body(passwordResetRequestSchema);
     const user = findUserByIdentifier(c.d, identifier);
     if (!user) throw notFound("No account found with this identifier.");
@@ -97,6 +114,9 @@ route(
   "POST",
   "/auth/password/reset-confirm",
   async (c) => {
+    if (!env().OTP_ENABLED) {
+      throw forbidden("Password recovery is temporarily unavailable. Please contact an administrator for assistance.");
+    }
     const { challengeId, code, newPassword } = await c.body(passwordResetConfirmSchema);
     const user = consumeOtp(challengeId, code);
     user.passwordHash = hashPassword(newPassword);

@@ -1,10 +1,19 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ApplicationDTO, CatalogDTO, FarmerProfileDTO, Me, MyWorkDTO, Page, ProfessionalCardDTO, ProfessionalProfileDTO, ServiceDTO, ServiceRequestDTO, WorkOpportunityDTO } from "@/types/dto";
 import { createUser, registrationPayload } from "@/server/auth";
+import { resetEnvCache } from "@/server/env";
 import { call, fresh } from "./helpers";
 
+const prevOtpEnabled = process.env.OTP_ENABLED;
 beforeEach(() => {
+  process.env.OTP_ENABLED = "true";
+  resetEnvCache();
   fresh();
+});
+afterEach(() => {
+  if (prevOtpEnabled === undefined) delete process.env.OTP_ENABLED;
+  else process.env.OTP_ENABLED = prevOtpEnabled;
+  resetEnvCache();
 });
 
 let phoneSeq = 9800000000;

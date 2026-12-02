@@ -11,6 +11,8 @@ const schema = z.object({
   SESSION_SECRET: z.string().min(32).optional(),
   DEMO_MODE: bool,
   DATABASE_URL: z.string().optional(),
+  OTP_ENABLED: bool,
+  NEXT_PUBLIC_OTP_ENABLED: bool,
   OTP_DEV_MODE: bool,
   OTP_TTL_SECONDS: z.coerce.number().default(300),
   AUTH_TESTING_MODE: bool,

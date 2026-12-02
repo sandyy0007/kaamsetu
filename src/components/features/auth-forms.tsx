@@ -17,11 +17,13 @@ import { Tabs } from "@/components/ui/tabs";
 import { useGet } from "@/hooks/use-api";
 import { api, ApiClientError } from "@/lib/api";
 import { ROLE_LABEL } from "@/lib/constants";
-import { loginEmailSchema, loginPhoneSchema, otpVerifySchema, registerSchema } from "@/lib/schemas";
+import { loginEmailSchema, loginPhoneSchema, otpVerifySchema, registerPasswordSchema, registerSchema } from "@/lib/schemas";
 import { cn } from "@/lib/utils";
 import type { Me, UserSummary } from "@/types/dto";
 import type { Role } from "@/types/domain";
 import { ProfessionPicker } from "./profession-picker";
+
+const OTP_ENABLED = process.env.NEXT_PUBLIC_OTP_ENABLED === "true";
 
 function safeNext(next: string | null, fallback: string) {
   return next && next.startsWith("/") && !next.startsWith("//") ? next : fallback;
@@ -286,35 +288,50 @@ function EmailLogin({ onSignedIn, onForgot }: { onSignedIn: (me: Me) => void; on
 }
 
 function LoginInner() {
-  const [tab, setTab] = useState<"phone" | "email">("phone");
+  const [tab, setTab] = useState<"phone" | "email">(OTP_ENABLED ? "phone" : "email");
   const [mode, setMode] = useState<"login" | "forgot">("login");
   const after = useAfterAuth();
   return (
     <>
       <Card className="p-4 sm:p-6 shadow-card">
         <h1 className="text-xl sm:text-2xl font-bold">
-          {mode === "forgot" ? "Reset your password" : "Welcome back"}
+          {mode === "forgot" ? (OTP_ENABLED ? "Reset your password" : "Password recovery unavailable") : "Welcome back"}
         </h1>
         <p className="mb-4 mt-1 text-xs sm:text-sm text-muted-foreground">
           {mode === "forgot"
-            ? "Recover access to your KaamSetu account"
-            : "Sign in to your profile, work and opportunities."}
+            ? OTP_ENABLED
+              ? "Recover access to your KaamSetu account"
+              : "Self-service password recovery is temporarily disabled."
+            : "Sign in with your mobile number or email and password."}
         </p>
         {mode === "forgot" ? (
-          <ForgotPasswordFlow onCancelled={() => setMode("login")} onReset={(me) => after(me)} />
+          OTP_ENABLED ? (
+            <ForgotPasswordFlow onCancelled={() => setMode("login")} onReset={(me) => after(me)} />
+          ) : (
+            <div className="space-y-4">
+              <Notice tone="info" title="Password reset temporarily unavailable">
+                OTP-based password recovery is currently disabled. Please contact a KaamSetu administrator for assistance with resetting your account password.
+              </Notice>
+              <button type="button" onClick={() => setMode("login")} className="tap w-full text-sm font-semibold text-primary hover:underline">
+                Back to sign in
+              </button>
+            </div>
+          )
         ) : (
           <>
-            <Tabs
-              label="Sign-in method"
-              value={tab}
-              onChange={setTab}
-              items={[
-                { id: "phone", label: "Phone OTP" },
-                { id: "email", label: "Password" },
-              ]}
-              className="mb-5"
-            />
-            {tab === "phone" ? (
+            {OTP_ENABLED && (
+              <Tabs
+                label="Sign-in method"
+                value={tab}
+                onChange={setTab}
+                items={[
+                  { id: "phone", label: "Phone OTP" },
+                  { id: "email", label: "Password" },
+                ]}
+                className="mb-5"
+              />
+            )}
+            {OTP_ENABLED && tab === "phone" ? (
               <PhoneLogin onVerified={(me) => after(me)} />
             ) : (
               <EmailLogin onSignedIn={(me) => after(me)} onForgot={() => setMode("forgot")} />
@@ -360,7 +377,7 @@ function RegisterInner() {
   const initialRole = (rawRole === "FARMER" ? "PROFESSIONAL" : ROLES.some((r) => r.id === rawRole) ? rawRole : "PROFESSIONAL") as RegisterForm["role"];
   const initialProfession = rawRole === "FARMER" ? "pr_farmer" : (sp.get("profession") ?? undefined);
   const { register, handleSubmit, formState, setError, setValue, watch } = useForm<RegisterForm>({
-    resolver: zodResolver(registerSchema),
+    resolver: zodResolver(OTP_ENABLED ? registerSchema : registerPasswordSchema),
     defaultValues: { role: initialRole, name: "", phone: "", email: "", password: "", district: "", professionId: initialProfession, customProfession: "" },
   });
   const [challenge, setChallenge] = useState<(Challenge & { ident: string }) | null>(null);
@@ -369,7 +386,7 @@ function RegisterInner() {
   const professionId = watch("professionId");
   const customProfession = watch("customProfession");
 
-  if (challenge) {
+  if (OTP_ENABLED && challenge) {
     return (
       <Card className="p-4 sm:p-6 shadow-card">
         <h1 className="mb-4 text-xl sm:text-2xl font-bold">Verify your number</h1>
@@ -393,8 +410,13 @@ function RegisterInner() {
         onSubmit={handleSubmit(async (v) => {
           setBusy(true);
           try {
-            const c = await api<Challenge>("POST", "/auth/register", v);
-            setChallenge({ ...c, ident: v.phone || v.email || "" });
+            if (!OTP_ENABLED) {
+              const me = await api<Me>("POST", "/auth/register", v);
+              after(me, me.role === "PROFESSIONAL" ? "/profile/create" : undefined);
+            } else {
+              const c = await api<Challenge>("POST", "/auth/register", v);
+              setChallenge({ ...c, ident: v.phone || v.email || "" });
+            }
           } catch (e) {
             if (e instanceof ApiClientError && e.fields) for (const [k, m] of Object.entries(e.fields)) setError(k as keyof RegisterForm, { message: m });
             else setError("name", { message: e instanceof ApiClientError ? e.message : "Could not create the account" });
@@ -447,13 +469,13 @@ function RegisterInner() {
           <Field label="Mobile number" error={formState.errors.phone?.message}>
             {(a) => <Input {...a} {...register("phone")} type="tel" inputMode="tel" autoComplete="tel" placeholder="98xxxxxxxx" />}
           </Field>
-          <Field label="Email (optional)" error={formState.errors.email?.message}>
-            {(a) => <Input {...a} {...register("email")} type="email" autoComplete="email" />}
+          <Field label="Email" error={formState.errors.email?.message} hint="Provide mobile number, email, or both">
+            {(a) => <Input {...a} {...register("email")} type="email" autoComplete="email" placeholder="you@example.com" />}
           </Field>
           <Field label="District" error={formState.errors.district?.message} hint="Helps us show nearby buyers and events">
             {(a) => <Input {...a} {...register("district")} placeholder="e.g. Churu" />}
           </Field>
-          <Field label="Password" error={formState.errors.password?.message} hint="Used to sign in with your phone or email">
+          <Field label="Password" error={formState.errors.password?.message} hint="Minimum 8 characters — used to sign in" required={!OTP_ENABLED}>
             {(a) => <PasswordInput {...a} {...register("password")} autoComplete="new-password" />}
           </Field>
         </div>

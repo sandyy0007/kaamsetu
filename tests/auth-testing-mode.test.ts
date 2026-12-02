@@ -9,6 +9,7 @@ describe("Controlled Temporary Auth Testing Mode", () => {
   const originalEnv = { ...process.env };
 
   beforeEach(() => {
+    process.env.OTP_ENABLED = "true";
     fresh();
     resetEnvCache();
   });

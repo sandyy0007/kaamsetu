@@ -11,7 +11,7 @@ import { db, persist } from "./db";
 import { RAJASTHAN_DISTRICTS } from "@/lib/geo";
 import { ensureProfessionalProfile, findProfession } from "./migrate";
 import { env, sessionSecret } from "./env";
-import { badRequest, tooMany, unauthorized } from "./errors";
+import { badRequest, forbidden, tooMany, unauthorized } from "./errors";
 import { slugify } from "@/lib/utils";
 import { getSmsProvider } from "./sms";
 
@@ -76,8 +76,15 @@ export const normalizePhone = (p: string) => {
 const samePhone = (a?: string, b?: string) => !!a && !!b && normalizePhone(a) === normalizePhone(b);
 
 export function findUserByIdentifier(d: Db, identifier: string) {
-  const id = identifier.trim().toLowerCase();
-  return d.users.find((u) => (u.email && u.email.toLowerCase() === id) || samePhone(u.phone, identifier));
+  const trimmed = identifier.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.includes("@")) {
+    const email = trimmed.toLowerCase();
+    return d.users.find((u) => u.email && u.email.toLowerCase() === email);
+  }
+  const normalized = normalizePhone(trimmed);
+  if (normalized.length < 10) return undefined;
+  return d.users.find((u) => samePhone(u.phone, normalized));
 }
 
 function uniqueHandle(d: Db, name: string) {
@@ -117,6 +124,9 @@ export function isApprovedTestPhone(phoneOrEmail: string): boolean {
 }
 
 export async function createOtpChallenge(identifier: string, pending?: OtpChallenge["pending"]) {
+  if (!env().OTP_ENABLED) {
+    throw forbidden("OTP authentication is temporarily disabled.");
+  }
   const d = db();
   d.otpChallenges = d.otpChallenges.filter((c) => c.expiresAt > Date.now());
   const recent = d.otpChallenges.filter((c) => c.identifier === identifier);
@@ -262,9 +272,13 @@ export function registrationPayload(input: { role: Role; name: string; email?: s
   if (input.email && findUserByIdentifier(d, input.email)) throw badRequest("An account with this email already exists. Try signing in.");
   if (input.phone && findUserByIdentifier(d, input.phone)) throw badRequest("An account with this phone already exists. Try signing in.");
 
+  if (!env().OTP_ENABLED && !input.password) {
+    throw badRequest("Password is required (at least 8 characters).", { password: "Password is required" });
+  }
+
   const isTesting = env().AUTH_TESTING_MODE;
   const isApproved = isApprovedTestPhone(input.phone || input.email || "");
-  if (isTesting && !input.password && !isApproved) {
+  if (env().OTP_ENABLED && isTesting && !input.password && !isApproved) {
     throw badRequest("In testing mode without active SMS delivery, please set a password to allow future sign-ins.");
   }
 
@@ -278,7 +292,7 @@ export function registrationPayload(input: { role: Role; name: string; email?: s
     district: Object.keys(RAJASTHAN_DISTRICTS).find((k) => k.toLowerCase() === input.district?.trim().toLowerCase()),
     professionId: role === "PROFESSIONAL" ? input.professionId : undefined,
     customProfession: role === "PROFESSIONAL" && !input.professionId ? input.customProfession : undefined,
-    phoneVerified: isTesting ? false : true,
+    phoneVerified: !env().OTP_ENABLED || isTesting ? false : true,
   };
 }
 
@@ -286,7 +300,7 @@ export function loginWithPassword(emailOrPhone: string, password: string): User 
   const user = findUserByIdentifier(db(), emailOrPhone);
   // Always run a verification to keep timing roughly uniform.
   const ok = verifyPassword(password, user?.passwordHash ?? "scrypt$00$00");
-  if (!user || !ok) throw unauthorized("Email or password is incorrect.");
+  if (!user || !ok) throw unauthorized("Invalid email, mobile number, or password.");
   if (user.status !== "ACTIVE") throw unauthorized("This account is suspended.");
   return user;
 }

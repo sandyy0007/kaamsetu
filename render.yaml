@@ -22,6 +22,10 @@ services:
         value: "false"
       - key: NEXT_PUBLIC_DEMO_MODE
         value: "false"
+      - key: OTP_ENABLED
+        value: "false"
+      - key: NEXT_PUBLIC_OTP_ENABLED
+        value: "false"
       - key: OTP_DEV_MODE
         value: "false"
       - key: AUTH_TESTING_MODE

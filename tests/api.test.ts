@@ -1,9 +1,18 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { FarmerProfileDTO, MatchDTO, Me, Page, FarmerCardDTO } from "@/types/dto";
+import { resetEnvCache } from "@/server/env";
 import { call, fresh } from "./helpers";
 
+const prevOtpEnabled = process.env.OTP_ENABLED;
 beforeEach(() => {
+  process.env.OTP_ENABLED = "true";
+  resetEnvCache();
   fresh();
+});
+afterEach(() => {
+  if (prevOtpEnabled === undefined) delete process.env.OTP_ENABLED;
+  else process.env.OTP_ENABLED = prevOtpEnabled;
+  resetEnvCache();
 });
 
 describe("authentication", () => {
@@ -25,7 +34,7 @@ describe("authentication", () => {
   it("rejects wrong passwords with a generic message", async () => {
     const r = await call("POST", "/auth/login", { body: { email: "ramesh.choudhary@demo.kisansetu.example", password: "wrong-password" } });
     expect(r.status).toBe(401);
-    expect(r.error?.message).toBe("Email or password is incorrect.");
+    expect(r.error?.message).toBe("Invalid email, mobile number, or password.");
   });
 
   it("logs in with the demo password", async () => {

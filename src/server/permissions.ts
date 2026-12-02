@@ -6,6 +6,7 @@ import type { PostKind, Role, User } from "@/types/domain";
 import { forbidden, unauthorized } from "./errors";
 
 import { MATRIX, POST_KINDS, type Capability } from "@/lib/capabilities";
+import { env } from "./env";
 export type { Capability };
 
 export const can = (user: User | null, cap: Capability) => !!user && MATRIX[user.role].includes(cap);
@@ -28,7 +29,7 @@ export const SENSITIVE_CAPABILITIES: Capability[] = [
 export function requireCap(user: User | null, cap: Capability): User {
   const u = requireUser(user);
   if (!can(u, cap)) throw forbidden("Your account type cannot do this.");
-  if (u.phoneVerified === false && SENSITIVE_CAPABILITIES.includes(cap)) {
+  if ((env().OTP_ENABLED || env().AUTH_TESTING_MODE) && u.phoneVerified === false && SENSITIVE_CAPABILITIES.includes(cap)) {
     throw forbidden("Phone verification is required to perform this action. Your account is in unverified testing mode.");
   }
   return u;

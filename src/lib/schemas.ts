@@ -72,11 +72,26 @@ export const registerSchema = z
   .refine((v) => v.phone || v.email, { message: "Enter a phone number or an email", path: ["phone"] })
   .refine((v) => v.role !== "PROFESSIONAL" || v.professionId || v.customProfession, { message: "Choose your profession", path: ["professionId"] });
 
+export const registerPasswordSchema = registerSchema.refine((v) => !!v.password && v.password.length >= 8, {
+  message: "Password must be at least 8 characters",
+  path: ["password"],
+});
+
 export const loginPhoneSchema = z.object({ phone: phoneSchema });
 export const loginEmailSchema = z.object({
   email: z.string().trim().min(3, "Enter a valid email or phone number"),
   password: z.string().min(1, "Password is required"),
 });
+export const loginSchema = z
+  .object({
+    identifier: z.string().trim().min(3, "Enter a valid email or mobile number").optional(),
+    email: z.string().trim().min(3, "Enter a valid email or mobile number").optional(),
+    password: z.string().min(1, "Password is required"),
+  })
+  .refine((v) => !!(v.identifier || v.email), {
+    message: "Enter a valid email or mobile number",
+    path: ["identifier"],
+  });
 export const otpVerifySchema = z.object({
   challengeId: z.string().min(1),
   code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code"),
